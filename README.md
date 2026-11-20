@@ -9,7 +9,7 @@ Aplicación web de una sola página (HTML + CSS + JavaScript vanilla, sin framew
 ## Características
 
 - Login con roles (`superadmin`, `admin`, `user`, `subuser`) y sesión con expiración por inactividad (15 min)
-- Carga asíncrona de datos desde múltiples documentos de Google Sheets (un documento por mes)
+- Carga asíncrona de datos desde múltiples documentos de Google Sheets (un documento por mes): al iniciar sesión solo se cargan los últimos 6 meses y los meses anteriores se descargan por año al consultarlos
 - Filtros por rango de fechas (con selector rápido de mes), rutas, unidades y conductores
 - KPIs en tiempo real: Bruto, Neto, Voucher
 - Tarjetas de resumen por unidad + tarjeta de total combinado
