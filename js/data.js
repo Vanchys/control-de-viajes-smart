@@ -223,8 +223,8 @@ const SHEETS_CONFIG = {
     {
       // Configuración para el mes de Noviembre 2026
       id: "",
-      name: "",
-      month: "",
+      name: "Smart 11 2026",
+      month: "2026-11",
       sheets: [
         { name: "Hoja_Teh_Pue", route: "Teh-Pue", type: "puebla" },
         { name: "Hoja_Pue_Teh", route: "Pue-Teh", type: "puebla" },
@@ -552,25 +552,44 @@ async function loadAllData(onStatus) {
 }
 
 /**
- * Devuelve todas las entradas de SHEETS_CONFIG.documents que pertenecen a un año dado.
+ * Indica si un documento de SHEETS_CONFIG está listo para descargarse:
+ * debe tener ID de Google Sheets y un mes con formato YYYY-MM.
+ * Los meses dados de alta como plantilla (id o month vacíos) se ignoran.
  */
-function getDocumentsByYear(year) {
-  const prefix = `${year}-`;
-  return SHEETS_CONFIG.documents.filter((doc) => doc.month.startsWith(prefix));
+function isValidDocument(doc) {
+  return Boolean(doc && doc.id && /^\d{4}-\d{2}$/.test(doc.month || ""));
 }
 
 /**
- * Devuelve el año a cargar por defecto al abrir la app:
- * el año en curso si tiene algún documento configurado, o si no, el año configurado más reciente.
+ * Devuelve solo los documentos válidos de SHEETS_CONFIG (ver isValidDocument).
  */
-function getDefaultYear() {
-  const currentYear = new Date().getFullYear();
-  if (getDocumentsByYear(currentYear).length > 0) return currentYear;
+function getValidDocuments() {
+  return SHEETS_CONFIG.documents.filter(isValidDocument);
+}
 
-  const sortedYears = SHEETS_CONFIG.documents
-    .map((d) => parseInt(d.month.split("-")[0], 10))
-    .sort((a, b) => a - b);
-  return sortedYears[sortedYears.length - 1];
+/**
+ * Devuelve todos los documentos válidos que pertenecen a un año dado.
+ */
+function getDocumentsByYear(year) {
+  const prefix = `${year}-`;
+  return getValidDocuments().filter((doc) => doc.month.startsWith(prefix));
+}
+
+/**
+ * Devuelve los `count` documentos válidos más recientes que no estén en el futuro
+ * (mes <= mes en curso). Es la ventana que se descarga al iniciar sesión.
+ * Si todos los documentos fueran futuros, usa los más recientes configurados.
+ */
+function getRecentDocuments(count) {
+  const now = new Date();
+  const currentMonthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+
+  // Ordenar de más reciente a más antiguo (YYYY-MM se ordena bien como texto)
+  const sorted = getValidDocuments().sort((a, b) => b.month.localeCompare(a.month));
+  const pastOrCurrent = sorted.filter((doc) => doc.month <= currentMonthKey);
+  const source = pastOrCurrent.length > 0 ? pastOrCurrent : sorted;
+
+  return source.slice(0, count);
 }
 
 /**

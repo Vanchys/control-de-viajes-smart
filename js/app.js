@@ -1,5 +1,5 @@
 /* Smart Dashboard - App Principal (Mobile First) */
-/* global loadAllData, loadDocumentData, getDocumentsByYear, getDefaultYear, formatMoney, formatDateStr, ROUTE_LABELS, SHEETS_CONFIG */
+/* global loadAllData, loadDocumentData, getDocumentsByYear, getValidDocuments, getRecentDocuments, formatMoney, formatDateStr, ROUTE_LABELS, SHEETS_CONFIG */
 
 const APP = {
   allData: [],
@@ -9,7 +9,7 @@ const APP = {
   sortCol: "fecha",
   sortAsc: false,
   searchTerm: "",
-  loadedYears: new Set(), // Años (number) ya descargados por completo en esta sesión, para no re-pedirlos
+  loadedMonths: new Set(), // Meses "YYYY-MM" ya descargados en esta sesión, para no re-pedirlos
   auditCtx: {
     routeAction: "custom",   // custom | all | none
     unitAction: "custom",    // custom | all | none
@@ -18,13 +18,17 @@ const APP = {
   }
 };
 
+// Cantidad de meses recientes que se descargan al iniciar sesión.
+// Los meses más antiguos se descargan bajo demanda desde el selector de meses.
+const INITIAL_MONTHS_TO_LOAD = 6;
+
 /**
- * Descarga TODOS los documentos configurados de un año si aún no está en caché de sesión,
+ * Descarga los documentos (meses) indicados que aún no estén en memoria
  * y los agrega a APP.allData. Reporta progreso combinado vía onStatus.
  */
-async function ensureYearLoaded(year, onStatus) {
-  if (APP.loadedYears.has(year)) return;
-  const docs = getDocumentsByYear(year);
+async function ensureDocumentsLoaded(documents, onStatus) {
+  // Solo descargar los meses que falten; los ya cargados se saltan
+  const docs = documents.filter((doc) => !APP.loadedMonths.has(doc.month));
   if (docs.length === 0) return;
 
   const totalSheets = docs.reduce((sum, doc) => sum + doc.sheets.length, 0);
@@ -44,9 +48,16 @@ async function ensureYearLoaded(year, onStatus) {
     });
     APP.allData.push(...records);
     loadedSheets += doc.sheets.length;
+    APP.loadedMonths.add(doc.month);
   }
+}
 
-  APP.loadedYears.add(year);
+/**
+ * Completa en memoria todos los meses configurados de un año.
+ * Si parte del año ya venía en la ventana inicial, solo descarga los que falten.
+ */
+async function ensureYearLoaded(year, onStatus) {
+  await ensureDocumentsLoaded(getDocumentsByYear(year), onStatus);
 }
 
 // Duración mínima del splash para evitar parpadeo en redes muy rápidas
@@ -152,13 +163,13 @@ async function runDataSync(refs) {
   const minDelay = new Promise(resolve => setTimeout(resolve, SPLASH_MIN_MS));
 
   try {
-    // Solo se carga el año en curso (o el más reciente disponible) al abrir la app.
-    // Los demás años se descargan bajo demanda al seleccionar un mes de ese año en el picker.
-    const defaultYear = getDefaultYear();
+    // Al abrir la app solo se cargan los últimos meses (ventana de INITIAL_MONTHS_TO_LOAD).
+    // Los meses más antiguos se completan por año bajo demanda desde el selector de meses.
+    const recentDocs = getRecentDocuments(INITIAL_MONTHS_TO_LOAD);
 
     // Ejecutar la carga de datos en paralelo con el delay mínimo
     await Promise.all([
-      ensureYearLoaded(defaultYear, (progress) => updateSplashProgress(progress)),
+      ensureDocumentsLoaded(recentDocs, (progress) => updateSplashProgress(progress)),
       minDelay
     ]);
 
@@ -647,14 +658,12 @@ function setupEvents() {
     syncStatus.classList.remove("hidden");
     
     try {
-      // Solo se refrescan los años ya cargados en esta sesión, no todo SHEETS_CONFIG
-      const yearsToRefresh = [...APP.loadedYears];
+      // Solo se refrescan los meses ya cargados en esta sesión, no todo SHEETS_CONFIG
+      const docsToRefresh = getValidDocuments().filter((doc) => APP.loadedMonths.has(doc.month));
       const refreshedData = [];
-      for (const year of yearsToRefresh) {
-        for (const doc of getDocumentsByYear(year)) {
-          const records = await loadDocumentData(doc, () => { syncText.textContent = "Sincronizando..."; });
-          refreshedData.push(...records);
-        }
+      for (const doc of docsToRefresh) {
+        const records = await loadDocumentData(doc, () => { syncText.textContent = "Sincronizando..."; });
+        refreshedData.push(...records);
       }
       APP.allData = refreshedData;
 
@@ -825,9 +834,10 @@ function setupMonthPicker() {
 
   // Construir mapa: año (number) → Set de índices de meses disponibles (0-11)
   // Se basa en SHEETS_CONFIG (meses configurados), no en APP.allData, porque al
-  // abrir la app solo se ha descargado el mes en curso — el resto se carga bajo demanda.
+  // abrir la app solo se descargan los últimos meses — el resto se carga bajo demanda por año.
   const availableByYear = {};
-  SHEETS_CONFIG.documents.forEach(doc => {
+  // Solo documentos válidos (con ID y mes), para no mostrar plantillas vacías como disponibles
+  getValidDocuments().forEach(doc => {
     const [y, m] = doc.month.split("-").map(Number);
     if (!availableByYear[y]) availableByYear[y] = new Set();
     availableByYear[y].add(m - 1);
@@ -973,14 +983,16 @@ function setupMonthPicker() {
           modal.classList.add("hidden");
         };
 
-        if (APP.loadedYears.has(y)) {
-          // Año ya en caché de sesión: aplicar de inmediato, sin indicador de carga
+        const monthKey = `${y}-${String(m + 1).padStart(2, "0")}`;
+
+        if (APP.loadedMonths.has(monthKey)) {
+          // Mes ya en memoria (ventana inicial o año ya completado): aplicar de inmediato
           applyMonthSelection();
         } else {
-          // Año no cargado aún: cerrar el modal, mostrar un toast flotante pequeño
+          // Mes no cargado aún: cerrar el modal, mostrar un toast flotante pequeño
           // (NO el splash de pantalla completa, para no dar la impresión de que la
-          // app se recargó desde cero) mientras se descarga TODO el año en segundo
-          // plano, y aplicar el mes elegido al terminar.
+          // app se recargó desde cero) mientras se completan TODOS los meses que
+          // falten de ese año en segundo plano, y aplicar el mes elegido al terminar.
           modal.classList.add("hidden");
           showYearLoadToast(`Cargando año ${y}...`);
 
