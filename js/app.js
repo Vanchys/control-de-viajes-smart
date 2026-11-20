@@ -60,6 +60,55 @@ async function ensureYearLoaded(year, onStatus) {
   await ensureDocumentsLoaded(getDocumentsByYear(year), onStatus);
 }
 
+/**
+ * Devuelve los años (ordenados) que tienen algún mes configurado dentro del rango
+ * de fechas [dateFrom, dateTo] ("YYYY-MM-DD") que todavía no está en memoria.
+ * Si falta alguna de las dos fechas devuelve [] (sin rango completo no se filtra nada).
+ */
+function getMissingYearsForRange(dateFrom, dateTo) {
+  if (!dateFrom || !dateTo) return [];
+
+  // Comparar por mes "YYYY-MM"; tolera que el usuario invierta las fechas
+  let fromKey = dateFrom.slice(0, 7);
+  let toKey = dateTo.slice(0, 7);
+  if (fromKey > toKey) [fromKey, toKey] = [toKey, fromKey];
+
+  const years = new Set();
+  getValidDocuments().forEach((doc) => {
+    const inRange = doc.month >= fromKey && doc.month <= toKey;
+    if (inRange && !APP.loadedMonths.has(doc.month)) {
+      years.add(parseInt(doc.month.slice(0, 4), 10));
+    }
+  });
+  return [...years].sort((a, b) => a - b);
+}
+
+/**
+ * Completa uno o varios años mostrando el aviso flotante (no el splash del login).
+ * Al terminar actualiza las listas de unidades/conductores con lo recién descargado.
+ * @returns {Promise<boolean>} true si terminó bien, false si hubo error (ya avisado al usuario)
+ */
+async function loadYearsWithToast(years) {
+  const label = years.join(", ");
+  showYearLoadToast(`Cargando ${label}...`);
+
+  try {
+    for (const year of years) {
+      await ensureYearLoaded(year, (progress) => {
+        showYearLoadToast(`Cargando ${year}... ${progress.percent}%`);
+      });
+    }
+    hideYearLoadToast();
+    refreshUnitsAndDrivers(); // Los años nuevos pueden traer unidades/conductores no vistos aún
+    return true;
+  } catch (err) {
+    console.error(`Error cargando ${label}:`, err);
+    hideYearLoadToast();
+    showAlert("❌ No se pudieron cargar esas fechas. Verifica tu conexión e intenta de nuevo.");
+    return false;
+  }
+}
+
 // Duración mínima del splash para evitar parpadeo en redes muy rápidas
 const SPLASH_MIN_MS = 800;
 
@@ -484,7 +533,21 @@ function setupEvents() {
   });
 
   // Filtros aplicados
-  document.getElementById("btn-apply-filters").addEventListener("click", () => {
+  const btnApplyFilters = document.getElementById("btn-apply-filters");
+  btnApplyFilters.addEventListener("click", async () => {
+    // Si el rango de fechas escrito a mano incluye meses aún no descargados,
+    // completar primero los años que falten (misma regla que el selector de meses)
+    const missingYears = getMissingYearsForRange(
+      document.getElementById("filter-date-from").value,
+      document.getElementById("filter-date-to").value
+    );
+    if (missingYears.length > 0) {
+      btnApplyFilters.disabled = true; // Evitar doble clic mientras descarga
+      const loaded = await loadYearsWithToast(missingYears);
+      btnApplyFilters.disabled = false;
+      if (!loaded) return;
+    }
+
     APP.filteredData = getFilteredData();
     APP.currentPage = 1;
     renderAll();
