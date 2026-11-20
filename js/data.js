@@ -222,7 +222,7 @@ const SHEETS_CONFIG = {
     },
     {
       // Configuración para el mes de Noviembre 2026
-      id: "",
+      id: "1TdzeC5e2DOCFVvW8kmBSfeyFPEmU-2-i4ISsTqXqIcI",
       name: "Smart 11 2026",
       month: "2026-11",
       sheets: [
